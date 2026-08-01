@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Highway Runner</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #0a0a0a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Segoe UI', sans-serif;
+            overflow: hidden;
+        }
+        .game-wrapper {
+            position: relative;
+            border: 3px solid #2a2a3a;
+            border-radius: 12px;
+            box-shadow: 0 0 40px rgba(0, 150, 255, 0.15);
+        }
+        canvas {
+            display: block;
+            border-radius: 10px;
+            background: #1a1a2e;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            pointer-events: none;
+            border-radius: 10px;
+        }
+        #hud {
+            position: absolute;
+            top: 15px; left: 15px; right: 15px;
+            display: flex;
+            justify-content: space-between;
+            color: #fff;
+            font-size: 14px;
+            text-shadow: 0 0 10px rgba(0,150,255,0.5);
+            pointer-events: none;
+        }
+        .hud-item {
+            background: rgba(0,0,0,0.6);
+            padding: 6px 14px;
+            border-radius: 6px;
+            border: 1px solid rgba(255,255,255,0.1);
+            backdrop-filter: blur(4px);
+        }
+        .hud-item span { color: #00e5ff; font-weight: bold; }
+        #speed-display span { color: #ff6d00; }
+        #game-over {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: auto;
+            display: none;
+        }
+        #game-over h1 {
+            color: #ff1744;
+            font-size: 48px;
+            text-shadow: 0 0 20px rgba(255,23,68,0.6);
+        }
+        #game-over p { color: #aaa; margin: 10px 0 20px; font-size: 18px; }
+        #game-over button {
+            background: #00e5ff;
+            border: none;
+            color: #000;
+            padding: 12px 30px;
+            font-size: 16px;
+            font-weight: bold;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        #game-over button:hover { transform: scale(1.05); box-shadow: 0 0 20px #00e5ff; }
+        #start-screen {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            pointer-events: auto;
+        }
+        #start-screen h1 {
+            color: #00e5ff;
+            font-size: 42px;
+            text-shadow: 0 0 20px rgba(0,229,255,0.5);
+            margin-bottom: 8px;
+        }
+        #start-screen .subtitle { color: #888; margin-bottom: 25px; font-size: 14px; }
+        #start-screen .controls-info { color: #666; font-size: 13px; margin-bottom: 20px; line-height: 1.6; }
+        #start-screen button {
+            background: linear-gradient(135deg, #00e5ff, #00b8d4);
+            border: none;
+            color: #000;
+            padding: 14px 40px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        #start-screen button:hover { transform: scale(1.05); box-shadow: 0 0 25px #00e5ff; }
+    </style>
+</head>
+<body>
+
+<div class="game-wrapper">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div id="ui-overlay">
+        <div id="hud">
+            <div class="hud-item">LAP <span id="lap-display">1/3</span></div>
+            <div class="hud-item" id="speed-display">SPEED <span id="speed-display-val">0</span> km/h</div>
+            <div class="hud-item">TIME <span id="time-display">0.0</span>s</div>
+        </div>
+        <div id="start-screen">
+            <h1>HIGHWAY RUNNER</h1>
+            <p class="subtitle">Top-Down Racing</p>
+            <div class="controls-info">
+                W / ↑ &nbsp;— Accelerate<br>
+                S / ↓ &nbsp;— Brake / Reverse<br>
+                A / ← &nbsp;— Steer Left<br>
+                D / → &nbsp;— Steer Right
+            </div>
+            <button id="start-btn">START RACE</button>
+        </div>
+        <div id="game-over">
+            <h1>FINISH!</h1>
+            <p>Your time: <span id="final-time">0.0</span>s</p>
+            <button id="restart-btn">RACE AGAIN</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const W = 800, H = 600;
+
+    // DOM refs
+    const lapDisplay = document.getElementById('lap-display');
+    const speedDisplay = document.getElementById('speed-display-val');
+    const timeDisplay = document.getElementById('time-display');
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over');
+    const finalTime = document.getElementById('final-time');
+    const startBtn = document.getElementById('start-btn');
+    const restartBtn = document.getElementById('restart-btn');
+
+    // Game state
+    let state = 'menu'; // menu | playing | finish
+    let lap = 0;
+    const MAX_LAPS = 3;
+    let elapsed = 0;
+    let keys = {};
+
+    // Track definition - oval circuit
+    const TRACK_INNER = [
+        { x: 150, y: 150 }, { x: 650, y: 150 }, { x: 700, y: 300 },
+        { x: 650, y: 450 }, { x: 150, y: 450 }, { x: 100, y: 300 }
+    ];
+    const TRACK_OUTER = [
+        { x: 80, y: 80 }, { x: 720, y: 80 }, { x: 780, y: 300 },
+        { x: 720, y: 520 }, { x: 80, y: 520 }, { x: 20, y: 300 }
+    ];
+
+    // Finish line
+    const FINISH = { x1: 100, y1: 270, x2: 150, y2: 330 };
+    let finishCrossed = false;
+
+    // Car
+    const car = {
+        x: 125, y: 300,
+        w: 20, h: 36,
+        angle: 0,
+        speed: 0,
+        acceleration: 0,
+        maxSpeed: 4.5,
+        turnSpeed: 0.045,
+        friction: 0.92,
+        braking: 0.85,
+        driftFactor: 0.96
+    };
+
+    // Checkpoint system for lap counting
+    let lastCp = -1;
+    const checkpoints = [
+        { x: 400, y: 70, r: 40 },
+        { x: 730, y: 300, r: 40 },
+        { x: 400, y: 530, r: 40 },
+        { x: 70, y: 300, r: 40 }
+    ];
+
+    function dist(a, b) {
+        return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function pointInRect(px, py, x1, y1, x2, y2) {
+        const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
+        const minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+        return px >= minX && px <= maxX && py >= minY && py <= maxY;
+    }
+
+    function pointInPolygon(px, py, poly) {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const xi = poly[i].x, yi = poly[i].y;
+            const xj = poly[j].x, yj = poly[j].y;
+            if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi)
+                inside = !inside;
+        }
+        return inside;
+    }
+
+    function carCorners() {
+        const cos = Math.cos(car.angle);
+        const sin = Math.sin(car.angle);
+        const hw = car.w / 2, hh = car.h / 2;
+        return [
+            { x: car.x + cos * hh - sin * hw, y: car.y + sin * hh + cos * hw },
+            { x: car.x + cos * hh + sin * hw, y: car.y + sin * hh - cos * hw },
+            { x: car.x - cos * hh + sin * hw, y: car.y - sin * hh - cos * hw },
+            { x: car.x - cos * hh - sin * hw, y: car.y - sin * hh + cos * hw }
+        ];
+    }
+
+    function carPolygon() {
+        return carCorners();
+    }
+
+    function polygonOverlap(poly1, poly2) {
+        for (const poly of [poly1, poly2]) {
+            for (let i = 0; i < poly.length; i++) {
+                const j = (i + 1) % poly.length;
+                const ax = poly[j].x - poly[i].x;
+                const ay = poly[j].y - poly[i].y;
+                let min1 = Infinity, max1 = -Infinity;
+                let min2 = Infinity, max2 = -Infinity;
+                for (const p of poly1) {
+                    const proj = p.x * ax + p.y * ay;
+                    min1 = Math.min(min1, proj); max1 = Math.max(max1, proj);
+                }
+                for (const p of poly2) {
+                    const proj = p.x * ax + p.y * ay;
+                    min2 = Math.min(min2, proj); max2 = Math.max(max2, proj);
+                }
+                if (max1 < min2 || max2 < min1) return false;
+            }
+        }
+        return true;
+    }
+
+    function carOnTrack() {
+        const corners = carCorners();
+        for (const c of corners) {
+            if (!pointInPolygon(c.x, c.y, TRACK_OUTER)) return false;
+            if (pointInPolygon(c.x, c.y, TRACK_INNER)) return false;
+        }
+        return true;
+    }
+
+    function pushOutOfWall() {
+        const cx = car.x, cy = car.y;
+        for (let step = 0; step < 20; step++) {
+            const corners = carCorners();
+            let outside = false;
+            for (const c of corners) {
+                if (!pointInPolygon(c.x, c.y, TRACK_OUTER)) { outside = true; break; }
+                if (pointInPolygon(c.x, c.y, TRACK_INNER)) { outside = true; break; }
+            }
+            if (!outside) return;
+            const dx = 400 - car.x, dy = 300 - car.y;
+            const d = Math.hypot(dx, dy) || 1;
+            car.x += (dx / d) * 2;
+            car.y += (dy / d) * 2;
+        }
+        car.speed *= 0.3;
+    }
+
+    function updateCheckpoints() {
+        const carCp = carCorners();
+        const cx = car.x, cy = car.y;
+        for (let i = 0; i < checkpoints.length; i++) {
+            if (dist({x: cx, y: cy}, checkpoints[i]) < checkpoints[i].r) {
+                if (i === (lastCp + 1) % checkpoints.length) {
+                    lastCp = i;
+                    if (i === 0 && lastCp === 0) {
+                        finishCrossed = true;
+                    }
+                }
+            }
+        }
+
+        // Check finish line
+        if (pointInRect(cx, cy, FINISH.x1, FINISH.y1, FINISH.x2, FINISH.y2) && finishCrossed && lastCp === 3) {
+            lap++;
+            finishCrossed = false;
+            lastCp = -1;
+            lapDisplay.textContent = `${lap + 1}/${MAX_LAPS}`;
+            if (lap >= MAX_LAPS) {
+                state = 'finish';
+                finalTime.textContent = elapsed.toFixed(1);
+                gameOverScreen.style.display = 'block';
+            }
+        }
+
+        if (pointInRect(cx, cy, FINISH.x1, FINISH.y1, FINISH.x2, FINISH.y2)) {
+            // crossed finish trigger
+        }
+    }
+
+    function resetGame() {
+        car.x = 125; car.y = 300;
+        car.angle = 0;
+        car.speed = 0;
+        car.acceleration = 0;
+        lap = 0;
+        elapsed = 0;
+        lastCp = -1;
+        finishCrossed = false;
+        lapDisplay.textContent = `1/${MAX_LAPS}`;
+        speedDisplay.textContent = '0';
+        timeDisplay.textContent = '0.0';
+        gameOverScreen.style.display = 'none';
+        startScreen.style.display = 'none';
+        state = 'playing';
+    }
+
+    // Input
+    document.addEventListener('keydown', e => { keys[e.key] = true; });
+    document.addEventListener('keyup', e => { keys[e.key] = false; });
+
+    startBtn.addEventListener('click', resetGame);
+    restartBtn.addEventListener('click', resetGame);
+
+    // Physics update
+    function update(dt) {
+        if (state !== 'playing') return;
+        elapsed += dt;
+
+        // Input
+        let accel = 0, turn = 0;
+        if (keys['w'] || keys['W'] || keys['ArrowUp']) accel = 1;
+        if (keys['s'] || keys['S'] || keys['ArrowDown']) accel = -0.6;
+        if (keys['a'] || keys['A'] || keys['ArrowLeft']) turn = -1;
+        if (keys['d'] || keys['D'] || keys['ArrowRight']) turn = 1;
+
+        // Acceleration
+        if (accel > 0) {
+            car.speed += 0.15;
+        } else if (accel < 0) {
+            car.speed -= 0.1;
+        } else {
+            car.speed *= car.friction;
+        }
+
+        car.speed = Math.max(-2.5, Math.min(car.maxSpeed, car.speed));
+
+        // Steering
+        if (Math.abs(car.speed) > 0.1) {
+            car.angle += turn * car.turnSpeed * (car.speed / car.maxSpeed);
+        }
+
+        // Move
+        const cos = Math.cos(car.angle);
+        const sin = Math.sin(car.angle);
+        car.x += cos * car.speed;
+        car.y += sin * car.speed;
+
+        // Collision pushback
+        if (!carOnTrack()) {
+            pushOutOfWall();
+        }
+
+        // Display
+        speedDisplay.textContent = Math.round(Math.abs(car.speed) * 25);
+        timeDisplay.textContent = elapsed.toFixed(1);
+
+        // Checkpoint
+        updateCheckpoints();
+    }
+
+    // Draw track
+    function drawTrack() {
+        // Outer track (road)
+        ctx.beginPath();
+        ctx.moveTo(TRACK_OUTER[0].x, TRACK_OUTER[0].y);
+        for (let i = 1; i < TRACK_OUTER.length; i++)
+            ctx.lineTo(TRACK_OUTER[i].x, TRACK_OUTER[i].y);
+        ctx.closePath();
+        ctx.fillStyle = '#3a3a4a';
+        ctx.fill();
+        ctx.strokeStyle = '#555';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Inner track (grass)
+        ctx.beginPath();
+        ctx.moveTo(TRACK_INNER[0].x, TRACK_INNER[0].y);
+        for (let i = 1; i < TRACK_INNER.length; i++)
+            ctx.lineTo(TRACK_INNER[i].x, TRACK_INNER[i].y);
+        ctx.closePath();
+        ctx.fillStyle = '#1a4a1a';
+        ctx.fill();
+        ctx.strokeStyle = '#2a5a2a';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Center line dashes
+        const cx = TRACK_INNER.map((p, i) => (p.x + TRACK_OUTER[i].x) / 2);
+        const cy = TRACK_INNER.map((p, i) => (p.y + TRACK_OUTER[i].y) / 2);
+        ctx.beginPath();
+        ctx.setLineDash([15, 20]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+        ctx.lineWidth = 3;
+        ctx.moveTo(cx[0], cy[0]);
+        for (let i = 1; i < cx.length; i++)
+            ctx.lineTo(cx[i], cy[i]);
+        ctx.lineTo(cx[0], cy[0]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Finish line (checkered)
+        const fx = FINISH.x1, fy = FINISH.y1;
+        const fx2 = FINISH.x2, fy2 = FINISH.y2;
+        for (let t = 0; t < 10; t++) {
+            const alpha = t % 2 === 0 ? '0.8' : '0.2';
+            ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+            const lerp = t / 10;
+            const lx = fx + (fx2 - fx) * lerp;
+            const ly = fy + (fy2 - fy) * lerp;
+            ctx.fillRect(lx - 2, ly - 8, 4, 16);
+        }
+    }
+
+    // Draw car
+    function drawCar() {
+        ctx.save();
+        ctx.translate(car.x, car.y);
+        ctx.rotate(car.angle);
+
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.fillRect(-car.w/2 + 2, -car.h/2 + 2, car.w, car.h);
+
+        // Body
+        const grad = ctx.createLinearGradient(-car.w/2, -car.h/2, car.w/2, car.h/2);
+        grad.addColorStop(0, '#e53935');
+        grad.addColorStop(0.5, '#ff1744');
+        grad.addColorStop(1, '#b71c1c');
+        ctx.fillStyle = grad;
+        ctx.fillRect(-car.w/2, -car.h/2, car.w, car.h);
+
+        // Windshield
+        ctx.fillStyle = '#64b5f6';
+        ctx.fillRect(-car.w/2 + 2, -car.h/2 + 6, car.w - 4, 8);
+
+        // Headlights
+        ctx.fillStyle = '#fff9c4';
+        ctx.fillRect(-car.w/2 + 2, -car.h/2 - 2, 4, 4);
+        ctx.fillRect(car.w/2 - 6, -car.h/2 - 2, 4, 4);
+
+        ctx.restore();
+    }
+
+    // Draw particles / skid marks
+    let skidMarks = [];
+
+    function drawSkidMarks() {
+        if (Math.abs(car.speed) > 1.5 && (keys['a'] || keys['d'] || keys['A'] || keys['D'])) {
+            skidMarks.push({ x: car.x, y: car.y, alpha: 0.6 });
+        }
+        skidMarks = skidMarks.filter(m => {
+            m.alpha -= 0.005;
+            if (m.alpha > 0) {
+                ctx.fillStyle = `rgba(80,80,80,${m.alpha})`;
+                ctx.fillRect(m.x - 2, m.y - 2, 4, 4);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    // Main render
+    function render() {
+        ctx.clearRect(0, 0, W, H);
+
+        // Background
+        ctx.fillStyle = '#0d0d1a';
+        ctx.fillRect(0, 0, W, H);
+
+        drawTrack();
+        drawSkidMarks();
+
+        if (state === 'playing' || state === 'finish') {
+            drawCar();
+        }
+    }
+
+    // Game loop
+    let lastTime = 0;
+    function gameLoop(timestamp) {
+        const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
+        lastTime = timestamp;
+        update(dt);
+        render();
+        requestAnimationFrame(gameLoop);
+    }
+
+    requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
